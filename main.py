@@ -58,6 +58,17 @@ def get_current_user(
     return user
 
 
+def freeze_if_no_tasks(db: Session, user: User, stage_status: ProjectStatus, current_project_id: int):
+    """Заморожує користувача, лише якщо на його етапі більше немає інших активних проєктів."""
+    remaining = (
+        db.query(Project)
+        .filter(Project.status == stage_status, Project.id != current_project_id)
+        .count()
+    )
+    if remaining == 0:
+        user.is_frozen = True
+
+        
 def require_active_role(expected_role: UserRole):
     """Перевіряє, чи має користувач потрібну роль і чи НЕ заморожений його акаунт."""
     def dependency(user: User = Depends(get_current_user)) -> User:
@@ -142,7 +153,7 @@ def accountant_approve_budget(
         raise HTTPException(status_code=400, detail="Проєкт не знайдено або бюджет вже оброблено")
 
     project.status = ProjectStatus.PENDING_DESIGN
-    accountant.is_frozen = True
+    freeze_if_no_tasks(db, accountant, ProjectStatus.PENDING_BUDGET, project.id)
 
     designer = db.query(User).filter(User.role == UserRole.DESIGNER).first()
     designer.is_frozen = False
@@ -173,7 +184,7 @@ def designer_submit_design(
 
     project.design_url = data.design_url
     project.status = ProjectStatus.PENDING_DEVELOPMENT
-    designer.is_frozen = True
+    freeze_if_no_tasks(db, designer, ProjectStatus.PENDING_DESIGN, project.id)
 
     programmer = db.query(User).filter(User.role == UserRole.PROGRAMMER).first()
     programmer.is_frozen = False
@@ -204,7 +215,7 @@ def programmer_submit_code(
 
     project.code_url = data.code_url
     project.status = ProjectStatus.PENDING_RELEASE
-    programmer.is_frozen = True
+    freeze_if_no_tasks(db, programmer, ProjectStatus.PENDING_DEVELOPMENT, project.id)
 
     boss = db.query(User).filter(User.role == UserRole.BOSS).first()
     db.commit()
